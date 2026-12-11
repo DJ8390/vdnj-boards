@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>VDNJ Birthdays This Week</title>
+<script>
+/* =====================================================================
+   SETTINGS  —  the only part you may need to change
+   ===================================================================== */
+const SETTINGS = {
+  // The sheet link is NOT stored here (this code is public on GitHub).
+  // It comes from the board's address in OptiSigns: .../birthdays/?s=<2PACX id>&gid=<tab id>
+  sheetCsvUrl: (function () {
+    var q = new URLSearchParams(location.search), id = q.get("s");
+    return id ? "https://docs.google.com/spreadsheets/d/e/" + encodeURIComponent(id) + "/pub?gid=" + encodeURIComponent(q.get("gid") || "0") + "&single=true&output=csv" : "";
+  })(),
+  namesPerPage: 5,      // more names than this are shown over several pages
+  maxNameSize: 15,      // biggest name size, in % of screen height (used when there is 1 name)
+  slotSeconds: 10,      // = the board's duration in the OptiSigns playlist; pages share it equally
+  preloadSeconds: 7,    // OptiSigns loads the next item 6-8 s before it is shown
+  refreshSeconds: 60    // how often the sheet is re-read while the page stays open
+};
+</script>
+<style>
+  :root { --navy: #0e1838; --gold: #f2c14e; --cream: #fff6dc; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100vh; overflow: hidden; background: var(--navy); }
+  #board { position: relative; width: 100vw; height: 100vh; overflow: hidden; background: var(--navy); color: var(--cream);
+           font-family: "Segoe UI", Roboto, Arial, sans-serif; }
+  .deco { position: absolute; inset: 0; pointer-events: none; }
+  .logo { position: absolute; top: 2.5vh; right: 2.2vw; height: 17vh; width: auto; }
+  .col { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 3vh 0 3.5vh; }
+  .jay { font-size: 3.4vh; color: var(--gold); letter-spacing: .08em; font-weight: 600; }
+  h1 { margin-top: .8vh; font-size: 11vh; line-height: 1; font-weight: 800; letter-spacing: .06em; color: var(--gold); }
+  .week { margin-top: 1.4vh; font-size: 3.6vh; font-weight: 600; padding: .5vh 2.2vw; border: .3vh solid var(--gold); border-radius: 99px; }
+  #names { position: relative; flex: 1; min-height: 0; width: 64vw; margin: 2.2vh 0; display: flex; flex-direction: column; justify-content: center; align-items: center;
+           transition: opacity .6s ease; }
+  #names.fade { opacity: 0; }
+  .name { white-space: nowrap; font-weight: 800; line-height: 1.2; text-align: center; }
+  .msg { white-space: nowrap; font-weight: 700; font-size: 7vh; }
+  .wish { font-size: 4.2vh; font-style: italic; font-weight: 600; color: var(--cream); }
+  .status { position: absolute; left: 0; right: 0; bottom: .6vh; text-align: center; font-size: 1.5vh; opacity: .5; }
+</style>
+</head>
+<body>
+<div id="board"></div>
+<script>
+(function () {
+  var state = { rows: [], week: "", page: 0, timer: null };
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function color(c) { return /^#[0-9a-f]{3,8}$/i.test(c || "") ? c : "#fff6dc"; }
+
+  function parseCsv(t) {
+    var rows = [], row = [], f = "", q = false;
+    for (var i = 0; i < t.length; i++) {
+      var ch = t[i];
+      if (q) { if (ch === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === ",") { row.push(f); f = ""; }
+      else if (ch === "\n" || ch === "\r") { if (ch === "\r" && t[i + 1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; }
+      else f += ch;
+    }
+    if (f !== "" || row.length) { row.push(f); rows.push(row); }
+    return rows;
+  }
+
+  // Sheet tab "This Week": Name, Color, Week
+  function fromCsv(t) {
+    var r = parseCsv(t), out = [], week = "";
+    for (var i = 1; i < r.length; i++) {
+      var name = (r[i][0] || "").trim(); if (!name) continue;
+      out.push({ name: name, color: color((r[i][1] || "").trim()) });
+      if (!week) week = (r[i][2] || "").trim();
+    }
+    return { rows: out, week: week };
+  }
+
+  function isEmptyMessage() { return state.rows.length === 1 && /^no birthday/i.test(state.rows[0].name); }
+  function pagesCount() { return isEmptyMessage() ? 1 : Math.max(1, Math.ceil(state.rows.length / SETTINGS.namesPerPage)); }
+
+  // Balloons and a cake, drawn here so the page needs no extra image files.
+  function balloon(x, y, s, fill, rot) {
+    return '<g transform="translate(' + x + ' ' + y + ') rotate(' + rot + ') scale(' + s + ')">' +
+      '<path d="M0 60 C 8 90, -8 120, 4 160" stroke="#d9d9e6" stroke-width="2" fill="none"/>' +
+      '<ellipse cx="0" cy="0" rx="42" ry="52" fill="' + fill + '"/>' +
+      '<ellipse cx="-14" cy="-20" rx="9" ry="15" fill="#fff" opacity=".35"/>' +
+      '<path d="M-7 50 L7 50 L0 60 Z" fill="' + fill + '"/></g>';
+  }
+  function deco() {
+    var b = '';
+    b += balloon(120, 260, 1.25, "#ff5a8a", -8) + balloon(230, 170, 1.05, "#5bb8ff", 6) + balloon(300, 330, 0.95, "#ffd93d", -4);
+    b += balloon(1640, 520, 1.15, "#6bcb77", 6) + balloon(1760, 420, 1.0, "#b983ff", -6) + balloon(1810, 640, 0.9, "#ff9f1c", 4);
+    // cake, bottom-left
+    b += '<g transform="translate(150 820)">' +
+      '<rect x="-110" y="70" width="220" height="80" rx="10" fill="#ff7ec7"/>' +
+      '<rect x="-110" y="70" width="220" height="16" rx="8" fill="#fff6dc"/>' +
+      '<rect x="-80" y="10" width="160" height="62" rx="10" fill="#5bb8ff"/>' +
+      '<rect x="-80" y="10" width="160" height="14" rx="7" fill="#fff6dc"/>' +
+      '<rect x="-128" y="146" width="256" height="12" rx="6" fill="#f2c14e"/>' +
+      [-45, 0, 45].map(function (cx) { return '<rect x="' + (cx - 5) + '" y="-30" width="10" height="40" rx="3" fill="#fff6dc"/><ellipse cx="' + cx + '" cy="-42" rx="7" ry="12" fill="#ffb347"/>'; }).join('') +
+      '</g>';
+    // small stars
+    var stars = [[520, 120], [700, 260], [1380, 150], [1220, 300], [480, 900], [1450, 950], [1560, 240], [380, 560], [1560, 820]];
+    stars.forEach(function (p) { b += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="3" fill="#f2c14e" opacity=".7"/>'; });
+    return '<svg class="deco" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' + b + '</svg>';
+  }
+
+  function render() {
+    var html = deco() + '<img class="logo" src="vdnj-logo.png" alt="VDNJ">' +
+      '<div class="col"><div class="jay">Jay Shree Swaminarayan</div><h1>HAPPY BIRTHDAY</h1>' +
+      (state.week ? '<div class="week">' + esc(state.week) + '</div>' : '') +
+      '<div id="names"></div><div class="wish">Wishing you many happy returns!</div></div>';
+    document.getElementById("board").innerHTML = html;
+    fillNames();
+  }
+
+  // Names get as big as the space allows: fewer names = bigger text,
+  // and every name stays on one line (long names shrink the whole page a little).
+  function fillNames() {
+    var box = document.getElementById("names"); if (!box) return;
+    if (isEmptyMessage()) { box.innerHTML = '<div class="msg" style="color:' + state.rows[0].color + '">' + esc(state.rows[0].name) + '</div>'; return; }
+    var P = SETTINGS.namesPerPage, list = state.rows.slice(state.page * P, state.page * P + P);
+    if (!list.length) { box.innerHTML = ''; return; }
+    box.innerHTML = list.map(function (r) { return '<div class="name" style="color:' + r.color + '">' + esc(r.name) + '</div>'; }).join('');
+    var vh = window.innerHeight / 100, H = box.clientHeight, W = box.clientWidth;
+    var size = Math.min(SETTINGS.maxNameSize * vh, H / (Math.max(list.length, 2) * 1.2));
+    var els = box.querySelectorAll(".name");
+    els.forEach(function (e) { e.style.fontSize = size + "px"; });
+    var widest = 0; els.forEach(function (e) { widest = Math.max(widest, e.scrollWidth); });
+    if (widest > W) { size = size * W / widest * 0.98; els.forEach(function (e) { e.style.fontSize = size + "px"; }); }
+  }
+
+  function showPage(p) {
+    var box = document.getElementById("names");
+    if (!box) { state.page = p; render(); return; }
+    box.classList.add("fade");
+    setTimeout(function () { state.page = p; fillNames(); box.classList.remove("fade"); }, 600);
+  }
+
+  // Pages share one fixed slot. Page 1 is held preloadSeconds longer because
+  // OptiSigns loads the page that much before it appears on screen.
+  function schedule() {
+    clearTimeout(state.timer);
+    var pages = pagesCount(); if (pages <= 1) return;
+    var per = SETTINGS.slotSeconds / pages;
+    var wait = (state.page === 0 ? per + SETTINGS.preloadSeconds : per) * 1000;
+    state.timer = setTimeout(function () { showPage((state.page + 1) % pages); schedule(); }, wait);
+  }
+
+  function status(t) { document.getElementById("board").insertAdjacentHTML("beforeend", '<div class="status">' + esc(t) + '</div>'); }
+
+  function load(first) {
+    if (!SETTINGS.sheetCsvUrl) { render(); status("No list connected."); return Promise.resolve(); }
+    var url = SETTINGS.sheetCsvUrl + "&t=" + Date.now();
+    return fetch(url, { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+      .then(function (t) {
+        var d = fromCsv(t), oldPages = pagesCount();
+        state.rows = d.rows; state.week = d.week;
+        if (state.page >= pagesCount()) state.page = 0;
+        render();
+        if (first || pagesCount() !== oldPages) schedule();
+      })
+      .catch(function (e) { if (first) { render(); status("Loading names… (" + e.message + ")"); } });
+  }
+
+  window.addEventListener("resize", fillNames);
+  if (window.BOARD_TEST_CSV) { var d = fromCsv(window.BOARD_TEST_CSV); state.rows = d.rows; state.week = d.week; state.page = window.BOARD_TEST_PAGE || 0; render(); return; }
+  load(true);
+  setInterval(function () { load(false); }, SETTINGS.refreshSeconds * 1000);
+})();
+</script>
+</body>
+</html>
